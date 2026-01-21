@@ -1,0 +1,295 @@
+#!/usr/bin/env bash
+
+# warp-ralph: Autonomous loop implementation for Warp Agent
+# Inspired by the Ralph Wiggum technique for Claude Code
+
+set -euo pipefail
+
+VERSION="0.1.0"
+
+# Colors for output
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+BLUE='\033[0;34m'
+NC='\033[0m' # No Color
+
+# Default values
+MAX_ITERATIONS=20
+COMPLETION_PROMISE=""
+PROMPT_FILE=""
+OUTPUT_DIR=".warp-ralph"
+VERBOSE=false
+DRY_RUN=false
+
+# Usage function
+usage() {
+    cat << EOF
+warp-ralph v${VERSION} - Autonomous loop for Warp Agent
+
+Usage: warp-ralph [OPTIONS]
+
+Options:
+    -p, --prompt-file FILE      Path to file containing the prompt (required)
+    -m, --max-iterations N      Maximum number of iterations (default: 20)
+    -c, --completion-promise S  String to search for indicating completion
+    -o, --output-dir DIR        Directory to store logs (default: .warp-ralph)
+    -v, --verbose               Enable verbose output
+    -d, --dry-run               Show what would be run without executing
+    -h, --help                  Show this help message
+
+Examples:
+    # Basic usage
+    warp-ralph --prompt-file task.md --max-iterations 30
+
+    # With completion promise
+    warp-ralph -p task.md -c "COMPLETE" -m 50
+
+    # Verbose mode
+    warp-ralph -p task.md -v
+
+Philosophy:
+    "Better to fail predictably than succeed unpredictably"
+    
+    This tool implements continuous iteration loops where Warp Agent
+    works autonomously until completion or max iterations. Each iteration
+    sees the results of previous work, allowing self-correction.
+
+EOF
+    exit 0
+}
+
+# Logging functions
+log_info() {
+    echo -e "${BLUE}[INFO]${NC} $1"
+}
+
+log_success() {
+    echo -e "${GREEN}[SUCCESS]${NC} $1"
+}
+
+log_warning() {
+    echo -e "${YELLOW}[WARNING]${NC} $1"
+}
+
+log_error() {
+    echo -e "${RED}[ERROR]${NC} $1"
+}
+
+log_verbose() {
+    if [[ "$VERBOSE" == true ]]; then
+        echo -e "${BLUE}[VERBOSE]${NC} $1"
+    fi
+}
+
+# Parse command line arguments
+parse_args() {
+    while [[ $# -gt 0 ]]; do
+        case $1 in
+            -p|--prompt-file)
+                PROMPT_FILE="$2"
+                shift 2
+                ;;
+            -m|--max-iterations)
+                MAX_ITERATIONS="$2"
+                shift 2
+                ;;
+            -c|--completion-promise)
+                COMPLETION_PROMISE="$2"
+                shift 2
+                ;;
+            -o|--output-dir)
+                OUTPUT_DIR="$2"
+                shift 2
+                ;;
+            -v|--verbose)
+                VERBOSE=true
+                shift
+                ;;
+            -d|--dry-run)
+                DRY_RUN=true
+                shift
+                ;;
+            -h|--help)
+                usage
+                ;;
+            *)
+                log_error "Unknown option: $1"
+                usage
+                ;;
+        esac
+    done
+}
+
+# Validate inputs
+validate_inputs() {
+    if [[ -z "$PROMPT_FILE" ]]; then
+        log_error "Prompt file is required. Use -p or --prompt-file"
+        exit 1
+    fi
+
+    if [[ ! -f "$PROMPT_FILE" ]]; then
+        log_error "Prompt file not found: $PROMPT_FILE"
+        exit 1
+    fi
+
+    if ! command -v warp &> /dev/null; then
+        log_error "Warp CLI not found. Please install Warp."
+        exit 1
+    fi
+
+    if [[ ! "$MAX_ITERATIONS" =~ ^[0-9]+$ ]] || [[ "$MAX_ITERATIONS" -lt 1 ]]; then
+        log_error "Max iterations must be a positive integer"
+        exit 1
+    fi
+}
+
+# Setup output directory
+setup_output_dir() {
+    mkdir -p "$OUTPUT_DIR"
+    log_verbose "Output directory: $OUTPUT_DIR"
+}
+
+# Check if completion promise is found in output
+check_completion() {
+    local output_file="$1"
+    
+    if [[ -z "$COMPLETION_PROMISE" ]]; then
+        return 1  # No promise specified, never complete
+    fi
+    
+    if grep -q "$COMPLETION_PROMISE" "$output_file"; then
+        return 0  # Found
+    else
+        return 1  # Not found
+    fi
+}
+
+# Build the prompt with context from previous iterations
+build_prompt() {
+    local iteration=$1
+    local prompt=""
+    
+    # Read the original prompt
+    prompt=$(cat "$PROMPT_FILE")
+    
+    # Add iteration context if not first iteration
+    if [[ $iteration -gt 1 ]]; then
+        prompt+=$'\n\n---\n\n'
+        prompt+="[ITERATION $iteration of $MAX_ITERATIONS]"$'\n'
+        prompt+="Previous iteration did not complete. Continue working on the task."$'\n'
+        
+        # Add info about what to look for
+        if [[ -n "$COMPLETION_PROMISE" ]]; then
+            prompt+=$'\n'"When complete, output: $COMPLETION_PROMISE"
+        fi
+    else
+        # First iteration, add completion instructions
+        if [[ -n "$COMPLETION_PROMISE" ]]; then
+            prompt+=$'\n\n'"When complete, output: $COMPLETION_PROMISE"
+        fi
+    fi
+    
+    echo "$prompt"
+}
+
+# Run a single iteration
+run_iteration() {
+    local iteration=$1
+    local timestamp=$(date +%Y%m%d_%H%M%S)
+    local output_file="$OUTPUT_DIR/iteration_${iteration}_${timestamp}.log"
+    local prompt_file="$OUTPUT_DIR/iteration_${iteration}_prompt.txt"
+    
+    log_info "Starting iteration $iteration/$MAX_ITERATIONS"
+    
+    # Build prompt for this iteration
+    local prompt=$(build_prompt "$iteration")
+    echo "$prompt" > "$prompt_file"
+    
+    log_verbose "Prompt saved to: $prompt_file"
+    
+    if [[ "$DRY_RUN" == true ]]; then
+        log_warning "DRY RUN: Would execute warp agent run"
+        echo "$prompt" | head -n 5
+        echo "..."
+        return 0
+    fi
+    
+    # Run warp agent
+    log_verbose "Executing: warp agent run --prompt ..."
+    
+    if warp agent run --prompt "$prompt" > "$output_file" 2>&1; then
+        log_verbose "Iteration $iteration completed successfully"
+    else
+        local exit_code=$?
+        log_warning "Iteration $iteration exited with code $exit_code"
+    fi
+    
+    log_verbose "Output saved to: $output_file"
+    
+    # Check for completion
+    if check_completion "$output_file"; then
+        log_success "Completion promise found: $COMPLETION_PROMISE"
+        return 0
+    else
+        return 1
+    fi
+}
+
+# Main loop
+main_loop() {
+    local iteration=1
+    local completed=false
+    
+    log_info "Starting warp-ralph autonomous loop"
+    log_info "Prompt file: $PROMPT_FILE"
+    log_info "Max iterations: $MAX_ITERATIONS"
+    if [[ -n "$COMPLETION_PROMISE" ]]; then
+        log_info "Completion promise: $COMPLETION_PROMISE"
+    else
+        log_warning "No completion promise set - will run until max iterations"
+    fi
+    echo ""
+    
+    while [[ $iteration -le $MAX_ITERATIONS ]]; do
+        if run_iteration "$iteration"; then
+            completed=true
+            break
+        fi
+        
+        iteration=$((iteration + 1))
+        
+        # Small delay between iterations to avoid rate limiting
+        if [[ $iteration -le $MAX_ITERATIONS ]]; then
+            sleep 2
+        fi
+    done
+    
+    echo ""
+    if [[ "$completed" == true ]]; then
+        log_success "Task completed after $iteration iteration(s)"
+        exit 0
+    else
+        log_warning "Reached max iterations ($MAX_ITERATIONS) without completion"
+        log_info "Check logs in $OUTPUT_DIR for details"
+        exit 1
+    fi
+}
+
+# Trap for cleanup
+cleanup() {
+    log_info "Interrupted. Logs saved in $OUTPUT_DIR"
+    exit 130
+}
+
+trap cleanup SIGINT SIGTERM
+
+# Main execution
+main() {
+    parse_args "$@"
+    validate_inputs
+    setup_output_dir
+    main_loop
+}
+
+main "$@"

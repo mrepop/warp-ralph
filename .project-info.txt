@@ -1,0 +1,79 @@
+warp-ralph - Autonomous Loop for Warp Agent
+============================================
+
+Created: 2026-01-16
+Version: 0.1.0
+Inspired by: Ralph Wiggum technique for Claude Code
+
+Project Structure:
+------------------
+warp-ralph          Main executable script (bash)
+install.sh          Installation helper script
+README.md           Full documentation
+QUICKSTART.md       Quick start guide
+example-task.md     Example task to demonstrate usage
+.project-info.txt   This file
+
+Philosophy:
+-----------
+"Better to fail predictably than succeed unpredictably"
+
+Implements continuous iteration loops where Warp Agent works autonomously
+until task completion. Each iteration sees results of previous work,
+enabling self-correction and refinement.
+
+Key Features:
+-------------
+- Autonomous iteration until completion or max iterations
+- Completion promise detection for smart exit
+- Detailed logging of each iteration
+- Verbose mode for debugging
+- Dry-run mode for testing
+- Safety mechanism with max iterations
+
+Installation:
+-------------
+1. Run ./install.sh
+2. Source your shell config or restart terminal
+3. Run: warp-ralph --help
+
+Quick Test:
+-----------
+cd ~/projects/warp-ralph
+warp-ralph -p example-task.md -c "CALCULATOR_COMPLETE" -m 10 -v
+
+Documentation:
+--------------
+- Full docs: cat README.md
+- Quick start: cat QUICKSTART.md
+- Help: warp-ralph --help
+- Example: cat example-task.md
+
+Comparison to Original Ralph Wiggum:
+-------------------------------------
+- Platform: Warp Agent (instead of Claude Code)
+- Implementation: Bash loop (instead of Stop Hook)
+- Same philosophy: iteration over perfection
+- Same pattern: autonomous loops with completion detection
+
+Use Cases:
+----------
+✓ Refactoring code
+✓ Fixing bugs
+✓ Writing tests
+✓ Generating documentation
+✓ Large-scale changes
+✗ Architecture decisions (requires human judgment)
+
+Warnings:
+---------
+- Each iteration consumes tokens (can be expensive)
+- Always set reasonable max-iterations
+- Review output before deploying
+- Best for mechanical tasks, not strategic decisions
+
+Learn More:
+-----------
+- Original technique: Search "Ralph Wiggum Claude Code"
+- Geoffrey Huntley's original concept
+- Read: README.md section "Comparison to Original Ralph Wiggum"
